@@ -766,7 +766,11 @@ final class CommandRouter {
         // Named for what it did, not for which command did it (D-232). One
         // label across all three would mean that clearing a flag offered
         // "Undo flag", and pressing that puts a flag back.
-        batch(flag?.rawValue ?? "Clear flag") { ref in
+        //
+        // `flagTargets`, not `targets`. The highlight and a selection left
+        // behind by a click are different photographs once the cursor has
+        // moved, and a cull key means the one on screen.
+        let applied = batch(flag?.rawValue ?? "Clear flag", over: store.flagTargets) { ref in
             let u = try FileOps.setFlag(flag, on: ref)
             if ref.flag != flag {
                 switch flag { case .keep: store.session.kept += 1; case .reject: store.session.rejected += 1; case nil: break }
@@ -782,7 +786,9 @@ final class CommandRouter {
                            "⇧X opens Review rejected, which is also the button under the toolbar. "
                            + "Nothing goes to the Trash until you say so there.")
         }
-        store.advanceIfEnabled()
+        // A write that did not land is not a decision, and stepping past it
+        // would take the highlight off the photograph that still has no flag.
+        if applied > 0 { store.advanceIfEnabled() }
     }
 
     /// A color says where a photo is going, which is a different question from

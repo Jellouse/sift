@@ -149,6 +149,68 @@ import SwiftUI
         #expect(s.cursor == 1, "a decision on the photo under the cursor steps on")
     }
 
+    /// A click selects the photograph and puts the highlight on it, so the
+    /// first `x` and the selection are the same photo. The key then steps on.
+    /// The selection used to stay on the click, and every later `x` flagged
+    /// that first photo again — already flagged, so the frame the highlight
+    /// had moved to never changed.
+    @Test func aFlagFollowsTheHighlightOnceItLeavesTheSelection() {
+        let s = store(count: 5)
+        s.selectOnly(0)
+        #expect(s.flagTargets.map(\.name) == ["0.jpg"])
+
+        s.cursor = 2
+        #expect(s.flagTargets.map(\.name) == ["2.jpg"],
+                "the key was still aimed at the photo the click selected")
+    }
+
+    /// A range is a batch the reader built, and moving the highlight off it
+    /// does not silently shrink the next `x` to one frame. The bug is the
+    /// one-photo selection a click leaves behind, covered above.
+    @Test func aMultiPhotoSelectionIsStillWhatTheFlagKeysActOn() {
+        let s = store(count: 5)
+        s.selected = [s.photos[1].url, s.photos[2].url]
+        s.cursor = 2
+        #expect(s.flagTargets.map(\.name) == ["1.jpg", "2.jpg"])
+
+        s.cursor = 4
+        #expect(s.flagTargets.map(\.name) == ["1.jpg", "2.jpg"],
+                "moving the highlight dropped the rest of the range")
+    }
+
+    /// A control that names its own photo still beats the highlight. The
+    /// preview bar and a context menu aim, and the aim is the whole of what
+    /// the key does.
+    @Test func anAimStillBeatsTheHighlight() {
+        let s = store(count: 4)
+        s.cursor = 0
+        s.aiming(at: [s.photos[3]]) {
+            #expect(s.flagTargets.map(\.name) == ["3.jpg"])
+        }
+        #expect(s.flagTargets.map(\.name) == ["0.jpg"])
+    }
+
+    /// The blue pill is the one-photo selection a click leaves behind. Moving
+    /// the highlight without shift brings that one photo along, so the pill
+    /// and the tile stay the same frame. A shift-move is how a range is
+    /// built, and it must not collapse back to one.
+    @Test func aOnePhotoSelectionFollowsTheHighlightAndARangeDoesNot() {
+        let s = store(count: 5)
+        s.selectOnly(0)
+        s.autoAdvance = true
+        s.advanceIfEnabled()
+        #expect(s.cursor == 1)
+        #expect(s.selected == [s.photos[1].url])
+        #expect(s.flagTargets.map(\.name) == ["1.jpg"])
+
+        s.move(by: 2)
+        #expect(s.cursor == 3)
+        #expect(s.selected == [s.photos[3].url])
+
+        s.move(by: -2, extendingSelection: true)
+        #expect(s.selected.count == 3, "shift-moving collapsed the range back to the highlight")
+    }
+
     /// D-144. Keep, reject and a label sort a photograph and finish with it,
     /// so the cursor follows. The favorite does not: it is a toggle, and it is
     /// made while looking at a frame that is usually being flagged in the same
@@ -180,6 +242,48 @@ import SwiftUI
         // The flags are unchanged: they still step on.
         router.perform(.flagKeep)
         #expect(router.store.cursor == 1, "keep stopped advancing")
+    }
+
+    /// The cull a click starts. The first photo is selected and highlighted,
+    /// so the first `x` flags it and steps on. The second `x` has to flag the
+    /// photograph the highlight moved to, not write Reject onto the first one
+    /// again and leave the frame on screen untouched.
+    @Test func rejectingTwiceFlagsTheHighlightEachTime() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sift-flag-target-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for i in 1...4 { try Data([0]).write(to: root.appendingPathComponent("p\(i).jpg")) }
+
+        let router = CommandRouter(store: LibraryStore())
+        router.open(root)
+        let store = router.store
+        // Both write the shared test domain on the way through. Put them back,
+        // or the next suite opens its folder already sorted by name and with
+        // auto-advance off.
+        let previousSort = store.sort
+        let previousAdvance = store.autoAdvance
+        defer { store.sort = previousSort; store.autoAdvance = previousAdvance }
+        store.sort = .name
+        store.autoAdvance = true
+        store.selectOnly(0)
+        #expect(store.photos.map(\.name) == ["p1.jpg", "p2.jpg", "p3.jpg", "p4.jpg"])
+
+        router.perform(.flagReject)
+        #expect(store.photos[0].flag == .reject)
+        #expect(store.cursor == 1, "the first reject did not step on")
+
+        router.perform(.flagKeep)
+        #expect(store.photos[1].flag == .keep, "the second decision did not land on the highlighted photo")
+        #expect(store.photos[0].flag == .reject, "the second decision rewrote the first photo")
+        #expect(store.cursor == 2)
+
+        store.autoAdvance = false
+        router.perform(.next)
+        router.perform(.flagReject)
+        #expect(store.cursor == 3)
+        #expect(store.photos[3].flag == .reject, "an arrow and then x flagged something other than the highlight")
+        #expect(store.photos[1].flag == .keep)
     }
 
     @Test func theHeaderCountsWhatTheNextCommandWillActOnAndTheCellNamesIt() {

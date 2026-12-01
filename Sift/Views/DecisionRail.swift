@@ -38,7 +38,7 @@ struct DecisionRail: View {
                     let count = store.photos.count
                     guard count > 0, geo.size.width > 0 else { return }
                     store.folderCursor = nil
-                    store.cursor = min(count - 1, max(0, Int(p.x / geo.size.width * CGFloat(count))))
+                    store.placeCursor(at: min(count - 1, max(0, Int(p.x / geo.size.width * CGFloat(count)))))
                 }
             }
             .frame(height: Tokens.Layout.railHeight)
