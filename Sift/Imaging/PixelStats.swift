@@ -47,8 +47,7 @@ enum PixelStats {
         let n = w * h
         while i < n * 4 {
             let r = Int(px[i]), g = Int(px[i + 1]), b = Int(px[i + 2])
-            // Rec. 601 luma, integer.
-            let y = (r * 299 + g * 587 + b * 114) / 1000
+            let y = Int(rec601(r, g, b))
             bins[y >> 2] += 1
             if r >= 250 && g >= 250 && b >= 250 { white += 1 }
             if r <= 5 && g <= 5 && b <= 5 { black += 1 }
@@ -66,7 +65,7 @@ enum PixelStats {
         var luma = [Int32](repeating: 0, count: w * h)
         for i in 0..<(w * h) {
             let o = i * 4
-            luma[i] = Int32((Int(px[o]) * 299 + Int(px[o + 1]) * 587 + Int(px[o + 2]) * 114) / 1000)
+            luma[i] = rec601(Int(px[o]), Int(px[o + 1]), Int(px[o + 2]))
         }
         var sum = 0.0, sumSq = 0.0
         var n = 0
@@ -75,7 +74,9 @@ enum PixelStats {
                 let i = y * w + x
                 // The four-neighbor Laplacian. Cheap, and the only thing that
                 // matters here is how much high-frequency detail survives.
-                let lap = Double(4 * luma[i] - luma[i - 1] - luma[i + 1] - luma[i - w] - luma[i + w])
+                let center: Int32 = 4 * luma[i]
+                let neighbors: Int32 = luma[i - 1] + luma[i + 1] + luma[i - w] + luma[i + w]
+                let lap = Double(center - neighbors)
                 sum += lap
                 sumSq += lap * lap
                 n += 1
@@ -98,17 +99,20 @@ enum PixelStats {
         var luma = [Int32](repeating: 0, count: w * h)
         for i in 0..<(w * h) {
             let o = i * 4
-            luma[i] = Int32((Int(px[o]) * 299 + Int(px[o + 1]) * 587 + Int(px[o + 2]) * 114) / 1000)
+            luma[i] = rec601(Int(px[o]), Int(px[o + 1]), Int(px[o + 2]))
         }
         var grad = [Int32](repeating: 0, count: w * h)
         var strongest: Int32 = 0
+        let two: Int32 = 2
         for y in 1..<(h - 1) {
             for x in 1..<(w - 1) {
                 let i = y * w + x
-                let gx = (luma[i - w + 1] + 2 * luma[i + 1] + luma[i + w + 1])
-                       - (luma[i - w - 1] + 2 * luma[i - 1] + luma[i + w - 1])
-                let gy = (luma[i + w - 1] + 2 * luma[i + w] + luma[i + w + 1])
-                       - (luma[i - w - 1] + 2 * luma[i - w] + luma[i - w + 1])
+                let gxPos: Int32 = luma[i - w + 1] + two * luma[i + 1] + luma[i + w + 1]
+                let gxNeg: Int32 = luma[i - w - 1] + two * luma[i - 1] + luma[i + w - 1]
+                let gyPos: Int32 = luma[i + w - 1] + two * luma[i + w] + luma[i + w + 1]
+                let gyNeg: Int32 = luma[i - w - 1] + two * luma[i - w] + luma[i - w + 1]
+                let gx: Int32 = gxPos - gxNeg
+                let gy: Int32 = gyPos - gyNeg
                 let g = abs(gx) + abs(gy)
                 grad[i] = g
                 if g > strongest { strongest = g }
@@ -127,6 +131,17 @@ enum PixelStats {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
             return ctx.makeImage()
         }
+    }
+
+    /// Rec. 601 luma, integer. One expression of subscripted multiplies is
+    /// more than Swift 6.3 will type-check, so each channel is a named `Int`
+    /// before the weights are applied. The division is integer, same as before.
+    private static func rec601(_ r: Int, _ g: Int, _ b: Int) -> Int32 {
+        let rw: Int = r * 299
+        let gw: Int = g * 587
+        let bw: Int = b * 114
+        let sum: Int = rw + gw + bw
+        return Int32(sum / 1000)
     }
 
     /// The share of the frame's strongest edge a pixel has to reach before it
