@@ -359,7 +359,7 @@ struct SingleView: View {
     private func makeCurrent(_ ref: PhotoRef) {
         guard let was = store.current, let i = store.photos.firstIndex(where: { $0.url == ref.url }) else { return }
         store.compareAnchor = was.url
-        store.cursor = i
+        store.placeCursor(at: i)
         store.sideBySide = true
     }
 

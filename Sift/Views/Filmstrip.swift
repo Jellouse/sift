@@ -128,7 +128,7 @@ struct Filmstrip: View {
             .onChanged { value in
                 scrubbing = true
                 guard let index = index(atX: value.location.x) else { return }
-                if store.cursor != index { store.cursor = index }
+                if store.cursor != index { store.placeCursor(at: index) }
             }
             .onEnded { _ in scrubbing = false }
     }

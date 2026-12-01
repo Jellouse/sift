@@ -910,10 +910,33 @@ final class LibraryStore {
     }
 
     /// Batch commands act on the scope if a control set one, else the selection,
-    /// else the cursor.
+    /// else the cursor. Keep and reject go through `flagTargets` instead, so a
+    /// one-photo selection left behind by a click cannot keep receiving them.
     var targets: [PhotoRef] {
         if let actionScope { return actionScope }
         if selected.isEmpty { return current.map { [$0] } ?? [] }
+        return photos.filter { selected.contains($0.url) }
+    }
+
+    /// What `p` and `x` flag.
+    ///
+    /// A control that names its own photo still wins: the preview bar, a
+    /// context menu, the end of a tournament. A range of photos is a batch,
+    /// and the key still covers every photo in it.
+    ///
+    /// One selected photo is different. A click selects that photo and puts
+    /// the highlight on it, so the first key agrees with the selection.
+    /// Auto-advance and the arrows then move the highlight — the gray tile in
+    /// the grid, the frame in the preview — and used to leave the selection
+    /// on the click. The next key ran on `targets`, which prefers any
+    /// selection, so it wrote the same flag onto that first photo again.
+    /// Nothing on the frame now on screen changed.
+    var flagTargets: [PhotoRef] {
+        if let actionScope { return actionScope }
+        if selected.count > 1 {
+            return photos.filter { selected.contains($0.url) }
+        }
+        if let current { return [current] }
         return photos.filter { selected.contains($0.url) }
     }
 
@@ -1392,6 +1415,7 @@ final class LibraryStore {
         folderCursor = nil
         guard !photos.isEmpty else { return }
         cursor = min(f, photos.count - 1)
+        bringSingletonSelectionAlong()
     }
 
     var currentFolderEntry: FolderEntry? {
@@ -1408,6 +1432,7 @@ final class LibraryStore {
         guard let cursor else {
             self.cursor = 0
             if extendingSelection { selectionAnchor = 0 }
+            else { bringSingletonSelectionAlong() }
             return
         }
         let target = min(max(cursor + delta, 0), photos.count - 1)
@@ -1418,10 +1443,42 @@ final class LibraryStore {
             selected = Set(photos[range].map(\.url))
         }
         self.cursor = target
+        if !extendingSelection { bringSingletonSelectionAlong() }
     }
 
-    func moveToFirst() { if !photos.isEmpty { cursor = 0 } }
-    func moveToLast() { if !photos.isEmpty { cursor = photos.count - 1 } }
+    func moveToFirst() {
+        guard !photos.isEmpty else { return }
+        cursor = 0
+        bringSingletonSelectionAlong()
+    }
+
+    func moveToLast() {
+        guard !photos.isEmpty else { return }
+        cursor = photos.count - 1
+        bringSingletonSelectionAlong()
+    }
+
+    /// Puts the highlight on one photograph and brings a one-photo selection
+    /// with it. The filmstrip, the decision rail and a click on the other
+    /// half of a comparison all move the frame on screen without going
+    /// through `move(by:)`.
+    func placeCursor(at index: Int) {
+        guard photos.indices.contains(index) else { return }
+        cursor = index
+        bringSingletonSelectionAlong()
+    }
+
+    /// A selection of one photograph is the click that put the highlight
+    /// there. Moving the highlight without shift used to leave that photo
+    /// selected, and the next keep or reject flagged it again. A wider
+    /// selection was built on purpose and stays where it is.
+    private func bringSingletonSelectionAlong() {
+        guard selected.count == 1, let cursor, photos.indices.contains(cursor) else { return }
+        let url = photos[cursor].url
+        guard selected != [url] else { return }
+        selected = [url]
+        selectionAnchor = cursor
+    }
 
     /// After a decision, step on. A decision made through a control on some
     /// other photo leaves the cursor alone: clicking keep on a cell across the
@@ -1441,6 +1498,7 @@ final class LibraryStore {
         guard autoAdvance || capsLockAdvances, let cursor, cursor < photos.count - 1 else { return }
         if let actionScope, let current, !actionScope.contains(where: { $0.url == current.url }) { return }
         self.cursor = cursor + 1
+        bringSingletonSelectionAlong()
         // The decision moved you, so the way back from it stays up. It names
         // the photograph instead, because it is no longer the one on screen
         // (D-283).
